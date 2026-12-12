@@ -24,31 +24,52 @@ jobs:
 
       - name: Cleanup
         uses: rokibhasansagar/slimhub_actions@main
-      # ---------------------------------------------------------
-      # WORKSPACE
+
+        # ---------------------------------------------------------
+      # WORKSPACE + BTRFS ZSTD COMPRESSION (JUGAAD)
       # ---------------------------------------------------------
 
-      - name: Initialize workspace on the large disk
+      - name: Initialize compressed Btrfs workspace
         id: pwd
         run: |
-          sudo mkdir -p /mnt/workspace
+          sudo apt-get update
+          sudo apt-get install -y btrfs-progs zram-tools
+
+          sudo mkdir -p /mnt/workspace/build
           sudo chown -R "$USER:$USER" /mnt/workspace
-          ln -sf /mnt/workspace "$HOME/workspace"
-          echo 'cd /mnt/workspace' >> "$HOME/.bashrc"
-          echo "workspace-folder=/mnt/workspace" >> "$GITHUB_OUTPUT"
-          df -h
+
+          # Create 200GB sparse Btrfs container with ZSTD compression & async discard
+          truncate -s 200G /mnt/workspace/rom.img
+          mkfs.btrfs -f /mnt/workspace/rom.img
+          sudo mount -o loop,compress=zstd:3,noatime,discard=async /mnt/workspace/rom.img /mnt/workspace/build
+          sudo chown -R "$USER:$USER" /mnt/workspace/build
+
+          echo "workspace-folder=/mnt/workspace/build" >> "$GITHUB_OUTPUT"
+          df -h / /mnt/workspace/build
 
       # ---------------------------------------------------------
-      # SWAP
+      # ZSWAP + COMPACT 6GB SWAPFILE (UBUNTU 22.04 SAFE)
       # ---------------------------------------------------------
 
-      - name: Create 16GB swap
+      - name: Enable zswap and 6GB swapfile
         run: |
-          sudo dd if=/dev/zero of=/mnt/swapfile bs=1M count=16384
-          sudo chmod 600 /mnt/swapfile
-          sudo mkswap /mnt/swapfile
-          sudo swapon /mnt/swapfile
+          sudo swapoff -a || true
+          sudo rm -f /swapfile /mnt/swapfile /mnt/workspace/swapfile
+
+          # Enable built-in kernel zswap with zstd compression
+          echo 1 | sudo tee /sys/module/zswap/parameters/enabled || true
+          echo zstd | sudo tee /sys/module/zswap/parameters/compressor || true
+
+          # Create compact 6GB swapfile on /mnt/workspace (ext4)
+          sudo fallocate -l 16G /mnt/workspace/swapfile
+          sudo chmod 600 /mnt/workspace/swapfile
+          sudo mkswap /mnt/workspace/swapfile
+          sudo swapon /mnt/workspace/swapfile
+
+          swapon --show
           free -h
+
+
 
       # ---------------------------------------------------------
       # JAVA
